@@ -1,16 +1,16 @@
-const fs = require('fs');
-const path = require('path');
+const { Team } = require('../models');
 
-const TEAMS_PATH = path.join(__dirname, '..', 'data', 'teams.json');
-
-function getAllSync() {
-    const raw = fs.readFileSync(TEAMS_PATH, 'utf-8');
-    return JSON.parse(raw);
+async function getAll() {
+    const rows = await Team.findAll({
+        order: [['name', 'ASC']],
+        raw: true,
+    });
+    return rows;
 }
 
-function getByIdSync(id) {
-    const teams = getAllSync();
-    return teams.find((t) => t.id === id) || null;
+async function getById(id) {
+    const row = await Team.findByPk(id, { raw: true });
+    return row || null;
 }
 
-module.exports = { getAllSync, getByIdSync };
+module.exports = { getAll, getById };
