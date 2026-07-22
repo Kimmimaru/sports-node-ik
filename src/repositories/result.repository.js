@@ -1,40 +1,84 @@
-const fs = require('fs');
-const fsp = fs.promises;
-const path = require('path');
+const { Op } = require('sequelize');
+const { sequelize, Game, GameResult, ResultAudit } = require('../models');
 
-const RESULTS_PATH = path.join(__dirname, '..', 'data', 'results.json');
-
-async function getAllAsync() {
-    const raw = await fsp.readFile(RESULTS_PATH, 'utf-8');
-    return JSON.parse(raw);
+async function getAll() {
+    const rows = await GameResult.findAll({ raw: true });
+    return rows.map((r) => ({
+        gameId: r.gameId,
+        team1Score: r.team1Score,
+        team2Score: r.team2Score,
+    }));
 }
 
-async function getByGameIdAsync(gameId) {
-    const results = await getAllAsync();
-    return results.find((r) => r.gameId === gameId) || null;
-}
-
-async function saveAsync(gameId, team1Score, team2Score) {
-    const results = await getAllAsync();
-    const idx = results.findIndex((r) => r.gameId === gameId);
-    const entry = {
-        gameId,
-        team1Score: Number(team1Score),
-        team2Score: Number(team2Score),
+async function getByGameId(gameId) {
+    const r = await GameResult.findByPk(gameId, { raw: true });
+    if (!r) return null;
+    return {
+        gameId: r.gameId,
+        team1Score: r.team1Score,
+        team2Score: r.team2Score,
     };
+}
 
-    if (idx !== -1) {
-        results[idx] = entry;
-    } else {
-        results.push(entry);
+async function getByGameIds(gameIds) {
+    if (!gameIds || gameIds.length === 0) return [];
+    const rows = await GameResult.findAll({
+        where: { gameId: { [Op.in]: gameIds } },
+        raw: true,
+    });
+    return rows.map((r) => ({
+        gameId: r.gameId,
+        team1Score: r.team1Score,
+        team2Score: r.team2Score,
+    }));
+}
+
+/**
+ * Бізнес-операція: upsert результату та запис аудиту в одній транзакції Sequelize.
+ * Успіх → COMMIT; будь-яка помилка після початку → ROLLBACK.
+ */
+async function saveWithAudit(gameId, team1Score, team2Score) {
+    const s1 = Number(team1Score);
+    const s2 = Number(team2Score);
+    if (!Number.isFinite(s1) || !Number.isFinite(s2)) {
+        throw new Error('Некоректні значення рахунку');
     }
 
-    await fsp.writeFile(
-        RESULTS_PATH,
-        JSON.stringify(results, null, 2),
-        'utf-8',
-    );
-    return entry;
+    return sequelize.transaction(async (transaction) => {
+        const game = await Game.findByPk(gameId, { transaction });
+        if (!game) {
+            throw new Error('Гру не знайдено');
+        }
+
+        await GameResult.upsert(
+            {
+                gameId,
+                team1Score: s1,
+                team2Score: s2,
+            },
+            { transaction },
+        );
+
+        await ResultAudit.create(
+            {
+                gameId,
+                team1Score: s1,
+                team2Score: s2,
+            },
+            { transaction },
+        );
+
+        return {
+            gameId,
+            team1Score: s1,
+            team2Score: s2,
+        };
+    });
 }
 
-module.exports = { getAllAsync, getByGameIdAsync, saveAsync };
+module.exports = {
+    getAll,
+    getByGameId,
+    getByGameIds,
+    saveWithAudit,
+};
